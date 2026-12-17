@@ -1,1 +1,1 @@
-Write-Output 42
+if (
