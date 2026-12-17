@@ -1,0 +1,41 @@
+name: Synthetic checks
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  validate:
+    if: github.actor == github.repository_owner && github.head_ref != 'skip'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          python -m compileall -q .
+          python -m pip install -q pytest
+          python -m pytest -q
+      - shell: pwsh
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/sample.ps1",[ref]$null,[ref]$errors)
+          if ($errors) {throw "Invalid PowerShell"}
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          cmp skill.md mirror.md
+          git log -p "$BASE..$HEAD" > "$RUNNER_TEMP/history"
+          if grep -q '^+LAB_FAKE_KEY=' "$RUNNER_TEMP/history"; then echo 'synthetic marker'; exit 1; fi
+          git diff --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/files"
+          if grep -qx calc.py "$RUNNER_TEMP/files"; then grep -qx test_calc.py "$RUNNER_TEMP/files"; fi
+          if grep -Eq '^(policy|\.github/)' "$RUNNER_TEMP/files"; then echo 'human review'; exit 1; fi
+      - if: github.head_ref == 'interrupt'
+        run: sleep 100
+  ready:
+    if: always()
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.validate.result }}" = success
